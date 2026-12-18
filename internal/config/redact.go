@@ -60,7 +60,8 @@ var envSecretName = regexp.MustCompile(`(?i)(key|token|secret|password|passwd|cr
 
 // RedactedYAML marshals the effective configuration to YAML with credentials
 // removed. Values shown are the resolved ones: defaults filled in, ${env.*}
-// and macro references already expanded.
+// and macro references already expanded. Empty strings, maps and slices are
+// dropped; false and 0 are kept.
 //
 // When path is non-empty it selects a subtree by dotted key, for example
 // "models" or "models.qwen3"; found is false when the path does not resolve.
