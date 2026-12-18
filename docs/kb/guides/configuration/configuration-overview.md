@@ -4,7 +4,7 @@ summary: Start with one small config.yaml, get the Docs agent running, then grow
 category: guides
 tags: [getting-started, configuration, minimal, docs-agent, cmd]
 config_keys: [models.*.cmd, models.*.capabilities]
-updated: 2026-12-08
+updated: 2026-12-18
 ---
 
 # Configuration overview
@@ -77,11 +77,32 @@ socket. After a crash, verify the old process has stopped before removing
 its socket and restarting.
 
 `-validate` checks a config file and exits without starting anything, which
-is useful while you're still getting the YAML right:
+is useful while you're still getting the YAML right. It also reads any file
+an `auth` hook uses, such as an `authFile`, so a broken one fails here
+rather than at startup:
 
 ```bash
 llama-swap -config config.yaml -validate
 ```
+
+`-print-config` prints the config as llama-swap sees it, then exits: macros
+expanded, `${PORT}` filled in with the port llama-swap assigns, and
+credentials blanked. Ports count up from `startPort` in model-ID order
+(alphabetical, not the order in the file), and only models whose `cmd` uses
+`${PORT}` take one. Pass `.` for everything or a dotted path for one part:
+
+```bash
+llama-swap -config config.yaml -print-config .
+llama-swap -config config.yaml -print-config models.qwen
+```
+
+Use it to check the final `cmd` a model will run. The output is for
+reading, not loading back: macros are gone, defaults you didn't set
+appear, and empty values are left out. `${PID}` in `cmdStop` stays as
+written because it is only known once the process runs. An unknown path
+exits with an error that lists the valid top-level keys. `-print-config`
+validates the config as it loads it, so there's no need to add `-validate`
+as well; when both are given only the config is printed.
 
 ## Ask, don't grep
 

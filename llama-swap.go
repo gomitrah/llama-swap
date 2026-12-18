@@ -12,12 +12,14 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
 	"time"
 
 	"github.com/mostlygeek/llama-swap/docs"
+	"github.com/mostlygeek/llama-swap/internal/auth"
 	"github.com/mostlygeek/llama-swap/internal/config"
 	"github.com/mostlygeek/llama-swap/internal/docagent"
 	"github.com/mostlygeek/llama-swap/internal/event"
@@ -143,7 +145,9 @@ func listenURL(scheme, addr string) string {
 
 // runValidate loads the configuration from the given sources and prints a
 // short human-readable result to out. It returns 0 when the config loads
-// without error and 1 otherwise. It does not start the server, detect
+// without error and 1 otherwise. It also builds the auth hooks, as startup
+// does, since a hook such as authFile reads its own file and stops startup
+// when that file is missing or invalid. It does not start the server, detect
 // hardware, or open a listener.
 func runValidate(configPath, configDir string, out io.Writer) int {
 	cfg, err := config.LoadConfigSources(configPath, configDir)
@@ -151,7 +155,44 @@ func runValidate(configPath, configDir string, out io.Writer) int {
 		fmt.Fprintf(out, "config validation failed: %v\n", err)
 		return 1
 	}
+	if _, err := auth.NewHooks(cfg.EffectiveAuth(), nil); err != nil {
+		fmt.Fprintf(out, "config validation failed: building auth hooks: %v\n", err)
+		return 1
+	}
 	fmt.Fprintf(out, "config is valid: %d model(s), %d peer(s)\n", len(cfg.Models), len(cfg.Peers))
+	return 0
+}
+
+// runPrintConfig prints the resolved configuration, or the subtree at a dotted
+// path, with credentials redacted. A path of "." or "" selects the whole
+// config; a leading "." on a longer path is accepted so jq-style paths work
+// too. It runs the same checks as -validate, auth hooks included, so it also
+// covers -validate.
+func runPrintConfig(configPath, configDir, path string, out io.Writer) int {
+	cfg, err := config.LoadConfigSources(configPath, configDir)
+	if err != nil {
+		fmt.Fprintf(out, "failed to load config: %v\n", err)
+		return 1
+	}
+	if _, err := auth.NewHooks(cfg.EffectiveAuth(), nil); err != nil {
+		fmt.Fprintf(out, "failed to load config: building auth hooks: %v\n", err)
+		return 1
+	}
+
+	path = strings.TrimPrefix(path, ".")
+	text, found, err := cfg.RedactedYAML(path)
+	if err != nil {
+		fmt.Fprintf(out, "printing config failed: %v\n", err)
+		return 1
+	}
+	if !found {
+		keys := cfg.ConfigTopLevelKeys()
+		slices.Sort(keys)
+		fmt.Fprintf(out, "config path %q not found; top-level keys: %s\n",
+			path, strings.Join(keys, ", "))
+		return 1
+	}
+	fmt.Fprint(out, text)
 	return 0
 }
 
@@ -165,7 +206,17 @@ func main() {
 	flagVersion := flag.Bool("version", false, "show version and exit")
 	flagWatchConfig := flag.Bool("watch-config", false, "reload config on file change")
 	flagValidate := flag.Bool("validate", false, "validate the config file and exit (without starting the server)")
+	flagPrintConfig := flag.String("print-config", "", "print the resolved config with secrets redacted and exit; . for all, or a dotted path such as models.<id>")
 	flag.Parse()
+
+	// -print-config "" must still print, so check whether the flag was given
+	// rather than whether its value is empty.
+	printConfig := false
+	flag.Visit(func(f *flag.Flag) {
+		if f.Name == "print-config" {
+			printConfig = true
+		}
+	})
 
 	if *flagVersion {
 		fmt.Printf("version: %s (%s), built at %s\n", version, commit, date)
@@ -175,6 +226,10 @@ func main() {
 	if *flagConfig == "" && *flagConfigDir == "" {
 		slog.Error("at least one of -config or -config-dir must be provided")
 		os.Exit(1)
+	}
+
+	if printConfig {
+		os.Exit(runPrintConfig(*flagConfig, *flagConfigDir, *flagPrintConfig, os.Stdout))
 	}
 
 	if *flagValidate {
